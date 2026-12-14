@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Туыстар: вход для семьи</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f3ec;font:16px/1.45 system-ui,sans-serif;color:#1f2a24}
+form{background:#fff;padding:28px;border-radius:14px;box-shadow:0 4px 24px #0001;width:min(360px,90vw)}
+h1{font-size:22px;margin:0 0 6px}p{margin:0 0 16px;color:#5a645e;font-size:14px}
+input[type=password]{width:100%;box-sizing:border-box;padding:10px 12px;font-size:16px;border:1px solid #c9c3b6;border-radius:8px}
+label{display:flex;gap:8px;align-items:center;margin:12px 0;font-size:14px}
+button{width:100%;padding:11px;font-size:16px;border:0;border-radius:8px;background:#1f2a24;color:#fff;cursor:pointer}
+#msg{min-height:20px;margin-top:10px;font-size:14px;color:#a33}a{color:#5a645e;font-size:14px}
+</style></head><body>
+<form id="f" hidden>
+<h1>Туыстар</h1><p>Полное семейное дерево. Пароль спросите у родных.</p>
+<input type="password" id="pw" placeholder="Пароль" autocomplete="current-password" autofocus>
+<label><input type="checkbox" id="rem" checked> Запомнить на этом устройстве</label>
+<button>Войти</button><div id="msg"></div>
+<a href="./">Открытое шежіре без пароля</a>
+</form>
+<script>
+const K='tuystar-family-key', $=s=>document.getElementById(s), msg=t=>$('msg').textContent=t;
+let blob=null;
+async function bin(){ if(!blob){ const r=await fetch('family.bin',{cache:'no-cache'}); if(!r.ok) throw new Error('net'); blob=new Uint8Array(await r.arrayBuffer()); } return blob; }
+async function derive(pw,salt){
+  const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},true,['decrypt']);
+}
+async function open_(key){
+  const b=await bin();
+  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(16,28)},key,b.slice(28));
+  const html=await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  document.open(); document.write(html); document.close();
+}
+async function tryStored(){
+  const s=localStorage.getItem(K); if(!s) return false;
+  try{ const {salt,k}=JSON.parse(s); const b=await bin();
+    if(salt!==btoa(String.fromCharCode(...b.slice(0,16)))) throw 0;   // сайт пересобран с новым паролем/солью
+    const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(k),c=>c.charCodeAt(0)),'AES-GCM',true,['decrypt']);
+    await open_(key); return true;
+  }catch(e){ localStorage.removeItem(K); return false; }
+}
+$('f').onsubmit=async e=>{ e.preventDefault(); msg('Проверяю...');
+  let b, key; try{ b=await bin(); }catch(x){ msg('Не удалось загрузить данные. Проверьте интернет.'); return; }
+  try{ key=await derive($('pw').value,b.slice(0,16)); await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(16,28)},key,b.slice(28)); }
+  catch(x){ msg('Неверный пароль'); return; }
+  msg('Открываю...');
+  if($('rem').checked){ const raw=new Uint8Array(await crypto.subtle.exportKey('raw',key));
+    localStorage.setItem(K,JSON.stringify({salt:btoa(String.fromCharCode(...b.slice(0,16))),k:btoa(String.fromCharCode(...raw))})); }
+  await open_(key);
+};
+tryStored().then(ok=>{ if(!ok){ $('f').hidden=false; $('pw').focus(); } });
+</script></body></html>
