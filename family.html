@@ -20,35 +20,52 @@ button{width:100%;padding:11px;font-size:16px;border:0;border-radius:8px;backgro
 <a href="./">Открытое шежіре без пароля</a>
 </form>
 <script>
-const K='tuystar-family-key', $=s=>document.getElementById(s), msg=t=>$('msg').textContent=t;
-let blob=null;
-async function bin(){ if(!blob){ const r=await fetch('family.bin',{cache:'no-cache'}); if(!r.ok) throw new Error('net'); blob=new Uint8Array(await r.arrayBuffer()); } return blob; }
-async function derive(pw,salt){
-  const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
-  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},true,['decrypt']);
+function tuyCont(){ const C=window.__TUY_CFG, key=window.__TUY_KEY; if(!C) return;
+  const get = async u => { const r=await fetch(u); if(!r.ok) throw new Error('net '+r.status); return new Uint8Array(await r.arrayBuffer()); };
+  const dec = async u => { const b=await get(u); return key ? new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM', iv:b.slice(0,12)}, key, b.slice(12))) : b; };
+  const unz = async b => JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+  if(key) window.__tuyPhoto = async ref => { const [,h,t]=ref.split(':'); return URL.createObjectURL(new Blob([await dec('ph/'+h+'.bin')], {type:'image/'+(t||'jpeg')})); };
+  (async()=>{ let n=C.n;
+    for(let i=1, q=[]; i<C.parts || q.length; ){                 // до 3 частей качаются одновременно, добавляются по порядку
+      while(q.length<3 && i<C.parts) q.push(dec(C.dir+'p'+String(i++).padStart(3,'0')+'.bin?'+C.snap).then(unz));
+      let p; try{ p=await q.shift(); }catch(e){ console.error('часть не загрузилась', e); continue; }
+      n += Object.keys(p.people).length; window.__tuyAdd && window.__tuyAdd(p.people, {done:i-q.length, total:C.parts, n});
+    } })(); }
+// Закрытая часть: fam/meta.json (соль, число частей), fam/pNNN.bin = iv + AES-GCM(gzip JSON), ph/<sha>.bin = iv + AES-GCM(фото)
+const K='tuystar-family-key', $=s=>document.getElementById(s), msg=t=>{ const m=$('msg'); if(m) m.textContent=t; };
+const b64 = u8 => btoa(String.fromCharCode(...u8)), unb64 = s => Uint8Array.from(atob(s), c=>c.charCodeAt(0));
+let meta=null;
+const getMeta = async () => meta || (meta = await (await fetch('fam/meta.json',{cache:'no-cache'})).json());
+async function dec(key, url){ const r=await fetch(url); if(!r.ok) throw new Error('net'); const b=new Uint8Array(await r.arrayBuffer());
+  return crypto.subtle.decrypt({name:'AES-GCM', iv:b.slice(0,12)}, key, b.slice(12)); }
+const gunzipJson = async buf => JSON.parse(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+async function run(key, p0){
+  const app = await new Response((await fetch('app.bin?'+meta.snap)).body.pipeThrough(new DecompressionStream('gzip'))).text();
+  window.__TUY_KEY = key;
+  let n = Object.keys(p0.people).length;
+  window.__TUY_FAM = {snap:meta.snap, date:meta.date, people:p0.people, rels:p0.rels||{}, names:p0.names||{}, terms:p0.terms||{}};
+  window.__TUY_CFG = {dir:'fam/', parts:meta.parts, snap:meta.snap, n};
+    document.open(); { const k=app.lastIndexOf('</body>'); document.write(app.slice(0,k)+'<script>('+tuyCont.toString()+')()<\/script>'+app.slice(k)); } document.close();
+  document.body.insertAdjacentHTML('beforeend', '<a href="#" onclick="localStorage.removeItem(\''+K+'\');location.href=\'./\';return false" style="position:fixed;right:10px;bottom:10px;z-index:9999;font:13px system-ui,sans-serif;color:#5a645e;background:#fffc;padding:3px 8px;border-radius:6px">Выйти</a>');
 }
-async function open_(key){
-  const b=await bin();
-  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(16,28)},key,b.slice(28));
-  const html=await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
-  document.open(); document.write(html); document.close();
-}
+async function first(key){ return gunzipJson(await dec(key, 'fam/p000.bin?'+meta.snap)); }   // заодно проверка пароля
 async function tryStored(){
   const s=localStorage.getItem(K); if(!s) return false;
-  try{ const {salt,k}=JSON.parse(s); const b=await bin();
-    if(salt!==btoa(String.fromCharCode(...b.slice(0,16)))) throw 0;   // сайт пересобран с новым паролем/солью
-    const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(k),c=>c.charCodeAt(0)),'AES-GCM',true,['decrypt']);
-    await open_(key); return true;
+  try{ const {salt,k}=JSON.parse(s); await getMeta(); if(salt!==meta.salt) throw 0;            // сайт пересобран с новой солью/паролем
+    const key=await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', true, ['decrypt']);
+    await run(key, await first(key)); return true;
   }catch(e){ localStorage.removeItem(K); return false; }
 }
 $('f').onsubmit=async e=>{ e.preventDefault(); msg('Проверяю...');
-  let b, key; try{ b=await bin(); }catch(x){ msg('Не удалось загрузить данные. Проверьте интернет.'); return; }
-  try{ key=await derive($('pw').value,b.slice(0,16)); await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(16,28)},key,b.slice(28)); }
-  catch(x){ msg('Неверный пароль'); return; }
+  try{ await getMeta(); }catch(x){ msg('Не удалось загрузить данные. Проверьте интернет.'); return; }
+  let key, p0;
+  try{ const base=await crypto.subtle.importKey('raw', new TextEncoder().encode($('pw').value), 'PBKDF2', false, ['deriveKey']);
+    key=await crypto.subtle.deriveKey({name:'PBKDF2', salt:unb64(meta.salt), iterations:meta.iter, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, true, ['decrypt']);
+    p0=await first(key);
+  }catch(x){ msg(x && x.message==='net' ? 'Не удалось загрузить данные. Проверьте интернет.' : 'Неверный пароль'); return; }
   msg('Открываю...');
-  if($('rem').checked){ const raw=new Uint8Array(await crypto.subtle.exportKey('raw',key));
-    localStorage.setItem(K,JSON.stringify({salt:btoa(String.fromCharCode(...b.slice(0,16))),k:btoa(String.fromCharCode(...raw))})); }
-  await open_(key);
+  if($('rem').checked) localStorage.setItem(K, JSON.stringify({salt:meta.salt, k:b64(new Uint8Array(await crypto.subtle.exportKey('raw', key)))}));
+  await run(key, p0);
 };
 tryStored().then(ok=>{ if(!ok){ $('f').hidden=false; $('pw').focus(); } });
 </script></body></html>

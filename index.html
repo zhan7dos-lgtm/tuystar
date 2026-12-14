@@ -2,13 +2,33 @@
 <html lang="kk"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tuystar: шежіре</title>
-<meta name="description" content="Шежіре по мужской линии: Әлім, Шекті, Төртқара и другие ру. Поиск по имени и ата жолы.">
+<meta name="description" content="Шежіре по мужской линии: Әлім, Шекті, Төртқара, Беріш и другие ру. Поиск по имени и ата жолы.">
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f3ec;font:16px/1.45 system-ui,sans-serif;color:#1f2a24}</style>
 </head><body><div id="m">Загружаю шежіре...</div>
 <script>
-(async()=>{ try{
-  const r=await fetch('public.bin',{cache:'no-cache'}); if(!r.ok) throw 0;
-  const html=await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
-  document.open(); document.write(html); document.close();
-}catch(e){ document.getElementById('m').textContent='Не удалось загрузить. Обновите страницу или проверьте интернет.'; } })();
+function tuyCont(){ const C=window.__TUY_CFG, key=window.__TUY_KEY; if(!C) return;
+  const get = async u => { const r=await fetch(u); if(!r.ok) throw new Error('net '+r.status); return new Uint8Array(await r.arrayBuffer()); };
+  const dec = async u => { const b=await get(u); return key ? new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM', iv:b.slice(0,12)}, key, b.slice(12))) : b; };
+  const unz = async b => JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+  if(key) window.__tuyPhoto = async ref => { const [,h,t]=ref.split(':'); return URL.createObjectURL(new Blob([await dec('ph/'+h+'.bin')], {type:'image/'+(t||'jpeg')})); };
+  (async()=>{ let n=C.n;
+    for(let i=1, q=[]; i<C.parts || q.length; ){                 // до 3 частей качаются одновременно, добавляются по порядку
+      while(q.length<3 && i<C.parts) q.push(dec(C.dir+'p'+String(i++).padStart(3,'0')+'.bin?'+C.snap).then(unz));
+      let p; try{ p=await q.shift(); }catch(e){ console.error('часть не загрузилась', e); continue; }
+      n += Object.keys(p.people).length; window.__tuyAdd && window.__tuyAdd(p.people, {done:i-q.length, total:C.parts, n});
+    } })(); }
+// Открытая часть: app.bin (приложение) + pub/pNNN.bin (gzip JSON) по частям; первая часть открывает приложение, остальные догружаются
+(async()=>{
+  const gunzip = async r => { if(!r.ok) throw new Error(r.status); return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text(); };
+  try{
+    const meta = await (await fetch('pub/meta.json',{cache:'no-cache'})).json();
+    const part = i => fetch('pub/p'+String(i).padStart(3,'0')+'.bin?'+meta.snap).then(gunzip).then(JSON.parse);
+    const [app, p0] = await Promise.all([fetch('app.bin?'+meta.snap).then(gunzip), part(0)]);
+    let n = Object.keys(p0.people).length;
+    window.__TUY_FAM = {snap:meta.snap, date:meta.date, people:p0.people, rels:{}, names:{}, terms:{}};
+    window.__TUY_CFG = {dir:'pub/', parts:meta.parts, snap:meta.snap, n};
+    document.open(); { const k=app.lastIndexOf('</body>'); document.write(app.slice(0,k)+'<script>('+tuyCont.toString()+')()<\/script>'+app.slice(k)); } document.close();
+    document.body.insertAdjacentHTML('afterbegin', '<div id="pub-bar" style="position:sticky;top:0;z-index:9999;background:#1f2a24;color:#fff;font:14px/1.4 system-ui,sans-serif;padding:8px 12px;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap"><span>Открытое шежіре по мужской линии. Полное семейное дерево открывается по паролю.</span><a href="family.html" style="color:#1f2a24;background:#f3d27a;padding:4px 12px;border-radius:6px;text-decoration:none;font-weight:600">Вход для семьи</a></div>');
+  }catch(e){ const m=document.getElementById('m'); if(m) m.textContent='Не удалось загрузить. Обновите страницу или проверьте интернет.'; else console.error(e); }
+})();
 </script></body></html>
