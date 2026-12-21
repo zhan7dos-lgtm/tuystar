@@ -43,7 +43,7 @@ async function run(key, p0){
   const app = await new Response((await fetch('app.bin?'+meta.snap)).body.pipeThrough(new DecompressionStream('gzip'))).text();
   window.__TUY_KEY = key;
   let n = Object.keys(p0.people).length;
-  window.__TUY_FAM = {snap:meta.snap, date:meta.date, people:p0.people, rels:p0.rels||{}, names:p0.names||{}, terms:p0.terms||{}};
+  window.__TUY_FAM = {snap:meta.snap, date:meta.date, people:p0.people, rels:p0.rels||{}, names:p0.names||{}, terms:p0.terms||{}, media:p0.media||{}};
   window.__TUY_CFG = {dir:'fam/', parts:meta.parts, snap:meta.snap, n};
     document.open(); { const k=app.lastIndexOf('</body>'); document.write(app.slice(0,k)+'<script>('+tuyCont.toString()+')()<\/script>'+app.slice(k)); } document.close();
   document.body.insertAdjacentHTML('beforeend', '<a href="#" onclick="localStorage.removeItem(\''+K+'\');location.href=\'./\';return false" style="position:fixed;right:10px;bottom:10px;z-index:9999;font:13px system-ui,sans-serif;color:#5a645e;background:#fffc;padding:3px 8px;border-radius:6px">Выйти</a>');
