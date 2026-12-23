@@ -24,43 +24,51 @@ function tuyCont(){ const C=window.__TUY_CFG, key=window.__TUY_KEY; if(!C) retur
   const get = async u => { const r=await fetch(u); if(!r.ok) throw new Error('net '+r.status); return new Uint8Array(await r.arrayBuffer()); };
   const dec = async u => { const b=await get(u); return key ? new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM', iv:b.slice(0,12)}, key, b.slice(12))) : b; };
   const unz = async b => JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
-  if(key) window.__tuyPhoto = async ref => { const [,h,t]=ref.split(':'); return URL.createObjectURL(new Blob([await dec('ph/'+h+'.bin')], {type:'image/'+(t||'jpeg')})); };
+  if(key) window.__tuyPhoto = async ref => { const [,h,t]=ref.split(':'), f='ph/'+h+'.bin'; return URL.createObjectURL(new Blob([await dec(f).catch(()=>dec('https://raw.githubusercontent.com/zhan7dos-lgtm/tuystar/main/'+f))], {type:'image/'+(t||'jpeg')})); };
   (async()=>{ let n=C.n;
     for(let i=1, q=[]; i<C.parts || q.length; ){                 // до 3 частей качаются одновременно, добавляются по порядку
-      while(q.length<3 && i<C.parts) q.push(dec(C.dir+'p'+String(i++).padStart(3,'0')+'.bin?'+C.snap).then(unz));
-      let p; try{ p=await q.shift(); }catch(e){ console.error('часть не загрузилась', e); continue; }
+      while(q.length<3 && i<C.parts) q.push(dec(C.dir+'p'+String(i++).padStart(3,'0')+'.bin?'+C.build).then(unz));
+      let p; try{ p=await q.shift(); }catch(e){ console.error('часть не загрузилась', e); C.failed=true; continue; }
+      for(const id of C.live) delete p.people[id];
       n += Object.keys(p.people).length; window.__tuyAdd && window.__tuyAdd(p.people, {done:i-q.length, total:C.parts, n});
     } })(); }
 // Закрытая часть: fam/meta.json (соль, число частей), fam/pNNN.bin = iv + AES-GCM(gzip JSON), ph/<sha>.bin = iv + AES-GCM(фото)
 const K='tuystar-family-key', $=s=>document.getElementById(s), msg=t=>{ const m=$('msg'); if(m) m.textContent=t; };
 const b64 = u8 => btoa(String.fromCharCode(...u8)), unb64 = s => Uint8Array.from(atob(s), c=>c.charCodeAt(0));
+// правки, отправленные с сайта после последней сборки (live.bin): накладываются поверх частей; build другой = правки уже внутри частей
+function overlay(p0, live){ for(const c of ['people','media','names','terms']){ const o=p0[c]=p0[c]||{}; for(const [id,r] of Object.entries(live[c]||{})) if(r) o[id]=r; else delete o[id]; } }
 let meta=null;
 const getMeta = async () => meta || (meta = await (await fetch('fam/meta.json',{cache:'no-cache'})).json());
 async function dec(key, url){ const r=await fetch(url); if(!r.ok) throw new Error('net'); const b=new Uint8Array(await r.arrayBuffer());
   return crypto.subtle.decrypt({name:'AES-GCM', iv:b.slice(0,12)}, key, b.slice(12)); }
 const gunzipJson = async buf => JSON.parse(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+// live.bin нет (404) = правок нет; не открылся = работаем без него и без отправки правок (__TUY_LIVE пуст)
+async function getLive(key){ for(let n=0;n<2;n++) try{ const r=await fetch('fam/live.bin',{cache:'no-cache'}); if(r.status===404) return null; if(!r.ok) throw 0; const b=new Uint8Array(await r.arrayBuffer());
+    const l=await gunzipJson(await crypto.subtle.decrypt({name:'AES-GCM', iv:b.slice(0,12)}, key, b.slice(12))); return l.build===meta.build ? l : null; }catch(e){ console.error('live.bin', e); }
+  return null; }
 async function run(key, p0){
-  const app = await new Response((await fetch('app.bin?'+meta.snap)).body.pipeThrough(new DecompressionStream('gzip'))).text();
-  window.__TUY_KEY = key;
+  const live = await getLive(key); if(live) overlay(p0, live);
+  const app = await new Response((await fetch('app.bin?'+(meta.app||meta.build))).body.pipeThrough(new DecompressionStream('gzip'))).text();
+  window.__TUY_KEY = key; window.__TUY_LIVE = live && {build:live.build, rev:live.rev||0, log:live.log||[]};
   let n = Object.keys(p0.people).length;
   window.__TUY_FAM = {snap:meta.snap, date:meta.date, people:p0.people, rels:p0.rels||{}, names:p0.names||{}, terms:p0.terms||{}, media:p0.media||{}};
-  window.__TUY_CFG = {dir:'fam/', parts:meta.parts, snap:meta.snap, n};
+  window.__TUY_CFG = {dir:'fam/', parts:meta.parts, snap:meta.snap, build:meta.build, live:Object.keys((live&&live.people)||{}), n};
     document.open(); { const k=app.lastIndexOf('</body>'); document.write(app.slice(0,k)+'<script>('+tuyCont.toString()+')()<\/script>'+app.slice(k)); } document.close();
   document.body.insertAdjacentHTML('beforeend', '<a href="#" onclick="localStorage.removeItem(\''+K+'\');location.href=\'./\';return false" style="position:fixed;right:10px;bottom:10px;z-index:9999;font:13px system-ui,sans-serif;color:#5a645e;background:#fffc;padding:3px 8px;border-radius:6px">Выйти</a>');
 }
-async function first(key){ return gunzipJson(await dec(key, 'fam/p000.bin?'+meta.snap)); }   // заодно проверка пароля
+async function first(key){ return gunzipJson(await dec(key, 'fam/p000.bin?'+meta.build)); }   // заодно проверка пароля
 async function tryStored(){
   const s=localStorage.getItem(K); if(!s) return false;
   try{ const {salt,k}=JSON.parse(s); await getMeta(); if(salt!==meta.salt) throw 0;            // сайт пересобран с новой солью/паролем
-    const key=await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', true, ['decrypt']);
+    const key=await crypto.subtle.importKey('raw', unb64(k), 'AES-GCM', true, ['encrypt','decrypt']);
     await run(key, await first(key)); return true;
-  }catch(e){ localStorage.removeItem(K); return false; }
+  }catch(e){ if(e instanceof TypeError || (e && e.message==='net')) msg('Не удалось загрузить данные. Проверьте интернет и обновите страницу.'); else localStorage.removeItem(K); return false; }
 }
 $('f').onsubmit=async e=>{ e.preventDefault(); msg('Проверяю...');
   try{ await getMeta(); }catch(x){ msg('Не удалось загрузить данные. Проверьте интернет.'); return; }
   let key, p0;
   try{ const base=await crypto.subtle.importKey('raw', new TextEncoder().encode($('pw').value), 'PBKDF2', false, ['deriveKey']);
-    key=await crypto.subtle.deriveKey({name:'PBKDF2', salt:unb64(meta.salt), iterations:meta.iter, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, true, ['decrypt']);
+    key=await crypto.subtle.deriveKey({name:'PBKDF2', salt:unb64(meta.salt), iterations:meta.iter, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, true, ['encrypt','decrypt']);
     p0=await first(key);
   }catch(x){ msg(x && x.message==='net' ? 'Не удалось загрузить данные. Проверьте интернет.' : 'Неверный пароль'); return; }
   msg('Открываю...');

@@ -10,23 +10,27 @@ function tuyCont(){ const C=window.__TUY_CFG, key=window.__TUY_KEY; if(!C) retur
   const get = async u => { const r=await fetch(u); if(!r.ok) throw new Error('net '+r.status); return new Uint8Array(await r.arrayBuffer()); };
   const dec = async u => { const b=await get(u); return key ? new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM', iv:b.slice(0,12)}, key, b.slice(12))) : b; };
   const unz = async b => JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
-  if(key) window.__tuyPhoto = async ref => { const [,h,t]=ref.split(':'); return URL.createObjectURL(new Blob([await dec('ph/'+h+'.bin')], {type:'image/'+(t||'jpeg')})); };
+  if(key) window.__tuyPhoto = async ref => { const [,h,t]=ref.split(':'), f='ph/'+h+'.bin'; return URL.createObjectURL(new Blob([await dec(f).catch(()=>dec('https://raw.githubusercontent.com/zhan7dos-lgtm/tuystar/main/'+f))], {type:'image/'+(t||'jpeg')})); };
   (async()=>{ let n=C.n;
     for(let i=1, q=[]; i<C.parts || q.length; ){                 // до 3 частей качаются одновременно, добавляются по порядку
-      while(q.length<3 && i<C.parts) q.push(dec(C.dir+'p'+String(i++).padStart(3,'0')+'.bin?'+C.snap).then(unz));
-      let p; try{ p=await q.shift(); }catch(e){ console.error('часть не загрузилась', e); continue; }
+      while(q.length<3 && i<C.parts) q.push(dec(C.dir+'p'+String(i++).padStart(3,'0')+'.bin?'+C.build).then(unz));
+      let p; try{ p=await q.shift(); }catch(e){ console.error('часть не загрузилась', e); C.failed=true; continue; }
+      for(const id of C.live) delete p.people[id];
       n += Object.keys(p.people).length; window.__tuyAdd && window.__tuyAdd(p.people, {done:i-q.length, total:C.parts, n});
     } })(); }
+// правки, отправленные с сайта после последней сборки (live.bin): накладываются поверх частей; build другой = правки уже внутри частей
+function overlay(p0, live){ for(const c of ['people','media','names','terms']){ const o=p0[c]=p0[c]||{}; for(const [id,r] of Object.entries(live[c]||{})) if(r) o[id]=r; else delete o[id]; } }
 // Открытая часть: app.bin (приложение) + pub/pNNN.bin (gzip JSON) по частям; первая часть открывает приложение, остальные догружаются
 (async()=>{
   const gunzip = async r => { if(!r.ok) throw new Error(r.status); return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text(); };
   try{
     const meta = await (await fetch('pub/meta.json',{cache:'no-cache'})).json();
-    const part = i => fetch('pub/p'+String(i).padStart(3,'0')+'.bin?'+meta.snap).then(gunzip).then(JSON.parse);
-    const [app, p0] = await Promise.all([fetch('app.bin?'+meta.snap).then(gunzip), part(0)]);
+    const part = i => fetch('pub/p'+String(i).padStart(3,'0')+'.bin?'+meta.build).then(gunzip).then(JSON.parse);
+    const [app, p0, l] = await Promise.all([fetch('app.bin?'+(meta.app||meta.build)).then(gunzip), part(0), fetch('pub/live.bin',{cache:'no-cache'}).then(gunzip).then(JSON.parse).catch(()=>null)]);
+    const live = l && l.build===meta.build ? l : {}; overlay(p0, live);
     let n = Object.keys(p0.people).length;
     window.__TUY_FAM = {snap:meta.snap, date:meta.date, people:p0.people, rels:{}, names:{}, terms:{}};
-    window.__TUY_CFG = {dir:'pub/', parts:meta.parts, snap:meta.snap, n};
+    window.__TUY_CFG = {dir:'pub/', parts:meta.parts, snap:meta.snap, build:meta.build, live:Object.keys(live.people||{}), n};
     document.open(); { const k=app.lastIndexOf('</body>'); document.write(app.slice(0,k)+'<script>('+tuyCont.toString()+')()<\/script>'+app.slice(k)); } document.close();
     document.body.insertAdjacentHTML('afterbegin', '<div id="pub-bar" style="position:sticky;top:0;z-index:9999;background:#1f2a24;color:#fff;font:14px/1.4 system-ui,sans-serif;padding:8px 12px;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap"><span>Открытое шежіре по мужской линии. Полное семейное дерево открывается по паролю.</span><a href="family.html" style="color:#1f2a24;background:#f3d27a;padding:4px 12px;border-radius:6px;text-decoration:none;font-weight:600">Вход для семьи</a></div>');
   }catch(e){ const m=document.getElementById('m'); if(m) m.textContent='Не удалось загрузить. Обновите страницу или проверьте интернет.'; else console.error(e); }
